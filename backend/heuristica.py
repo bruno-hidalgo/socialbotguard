@@ -146,6 +146,7 @@ class MotorHeuristico:
         return {
             "username": username,
             "texto": texto,
+            "texto_normalizado": texto_norm,
             "timestamp": timestamp,
             "plataforma": plataforma,
             "riesgo": riesgo_total,

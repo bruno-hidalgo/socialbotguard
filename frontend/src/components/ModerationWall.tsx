@@ -1,9 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   CheckCircleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ExclamationTriangleIcon,
+  FunnelIcon,
+  MagnifyingGlassIcon,
   ShieldCheckIcon,
   SpeakerXMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -14,26 +18,197 @@ interface ModerationWallProps {
   onModerationAction: (
     username: string,
     plataforma: string,
-    action: "mute" | "false_positive"
+    action: "mute" | "false_positive" | "reset"
   ) => Promise<void>;
+  onBatchModeration: (
+    targets: Array<{ username: string; plataforma: string }>,
+    action: "mute" | "false_positive" | "reset"
+  ) => Promise<void>;
+}
+
+type ViewTab = "all" | "bots" | "repeated_bots" | "safe";
+type SortOrder = "recent" | "risk_desc" | "most_repeated";
+
+type BotPatternGroup = {
+  key: string;
+  sampleText: string;
+  count: number;
+  maxRisk: number;
+  lastTimestamp: number;
+  platforms: string[];
+  targets: Array<{ username: string; plataforma: string }>;
+  allMuted: boolean;
+};
+
+function getNormalizedKey(msg: ChatEvent): string {
+  return (msg.texto_normalizado || msg.texto).trim().toLowerCase();
 }
 
 export function ModerationWall({
   messages,
   onModerationAction,
+  onBatchModeration,
 }: ModerationWallProps) {
-  const [filter, setFilter] = useState<"all" | "bots" | "safe">("all");
+  const [tab, setTab] = useState<ViewTab>("all");
+  const [search, setSearch] = useState("");
+  const [platformFilter, setPlatformFilter] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<SortOrder>("recent");
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const filtered = messages.filter((msg) => {
-    if (filter === "bots") return msg.es_bot;
-    if (filter === "safe") return !msg.es_bot;
-    return true;
-  });
+  // Conteo global de repeticiones por texto normalizado (para ordenamiento y badges)
+  const repetitionCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const msg of messages) {
+      const k = getNormalizedKey(msg);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    return counts;
+  }, [messages]);
+
+  // Agrupación analítica de mensajes repetidos por bots
+  const botPatternGroups = useMemo<BotPatternGroup[]>(() => {
+    const groups = new Map<
+      string,
+      {
+        sampleText: string;
+        count: number;
+        maxRisk: number;
+        lastTimestamp: number;
+        platforms: Set<string>;
+        targetsMap: Map<string, { username: string; plataforma: string }>;
+        mutedCount: number;
+      }
+    >();
+
+    const query = search.trim().toLowerCase();
+
+    for (const msg of messages) {
+      if (!msg.es_bot) continue;
+      if (platformFilter !== "all" && msg.plataforma.toLowerCase() !== platformFilter) {
+        continue;
+      }
+      if (
+        query &&
+        !msg.texto.toLowerCase().includes(query) &&
+        !msg.username.toLowerCase().includes(query)
+      ) {
+        continue;
+      }
+
+      const key = getNormalizedKey(msg);
+      const existing = groups.get(key);
+      const targetKey = `${msg.plataforma.toLowerCase()}::${msg.username.toLowerCase()}`;
+
+      if (!existing) {
+        const targetsMap = new Map<string, { username: string; plataforma: string }>();
+        targetsMap.set(targetKey, {
+          username: msg.username,
+          plataforma: msg.plataforma,
+        });
+        groups.set(key, {
+          sampleText: msg.texto,
+          count: 1,
+          maxRisk: msg.riesgo,
+          lastTimestamp: msg.timestamp,
+          platforms: new Set([msg.plataforma]),
+          targetsMap,
+          mutedCount: msg.estado_usuario === "silenciado" ? 1 : 0,
+        });
+      } else {
+        existing.count += 1;
+        existing.maxRisk = Math.max(existing.maxRisk, msg.riesgo);
+        if (msg.timestamp > existing.lastTimestamp) {
+          existing.lastTimestamp = msg.timestamp;
+          existing.sampleText = msg.texto;
+        }
+        existing.platforms.add(msg.plataforma);
+        existing.targetsMap.set(targetKey, {
+          username: msg.username,
+          plataforma: msg.plataforma,
+        });
+        if (msg.estado_usuario === "silenciado") {
+          existing.mutedCount += 1;
+        }
+      }
+    }
+
+    return Array.from(groups.entries())
+      .map(([key, g]) => ({
+        key,
+        sampleText: g.sampleText,
+        count: g.count,
+        maxRisk: g.maxRisk,
+        lastTimestamp: g.lastTimestamp,
+        platforms: Array.from(g.platforms),
+        targets: Array.from(g.targetsMap.values()),
+        allMuted: g.mutedCount === g.count,
+      }))
+      .sort((a, b) => b.count - a.count || b.maxRisk - a.maxRisk);
+  }, [messages, platformFilter, search]);
+
+  // Lista filtrada y ordenada para vistas de mensajes individuales
+  const filteredMessages = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    const list = messages.filter((msg) => {
+      if (tab === "bots" && !msg.es_bot) return false;
+      if (tab === "safe" && msg.es_bot) return false;
+      if (platformFilter !== "all" && msg.plataforma.toLowerCase() !== platformFilter) {
+        return false;
+      }
+      if (
+        query &&
+        !msg.texto.toLowerCase().includes(query) &&
+        !msg.username.toLowerCase().includes(query)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (sortBy === "risk_desc") {
+      return [...list].sort((a, b) => b.riesgo - a.riesgo || b.timestamp - a.timestamp);
+    }
+    if (sortBy === "most_repeated") {
+      return [...list].sort((a, b) => {
+        const diff =
+          (repetitionCounts.get(getNormalizedKey(b)) || 1) -
+          (repetitionCounts.get(getNormalizedKey(a)) || 1);
+        return diff !== 0 ? diff : b.riesgo - a.riesgo;
+      });
+    }
+    return list;
+  }, [messages, tab, platformFilter, search, sortBy, repetitionCounts]);
+
+  const totalItems =
+    tab === "repeated_bots" ? botPatternGroups.length : filteredMessages.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalItems);
+
+  const pagedMessages = filteredMessages.slice(startIndex, endIndex);
+  const pagedGroups = botPatternGroups.slice(startIndex, endIndex);
+
+  const botTotalCount = useMemo(
+    () => messages.filter((m) => m.es_bot).length,
+    [messages]
+  );
+  const safeTotalCount = messages.length - botTotalCount;
+
+  const handleTabChange = (nextTab: ViewTab) => {
+    setTab(nextTab);
+    setCurrentPage(1);
+    if (nextTab === "bots" && sortBy === "recent") {
+      setSortBy("most_repeated");
+    }
+  };
 
   const handleAction = async (
     msg: ChatEvent,
-    action: "mute" | "false_positive"
+    action: "mute" | "false_positive" | "reset"
   ) => {
     const key = `${msg.id}-${action}`;
     setBusyKey(key);
@@ -44,24 +219,35 @@ export function ModerationWall({
     }
   };
 
+  const handleBatchMute = async (group: BotPatternGroup) => {
+    const key = `batch-${group.key}`;
+    setBusyKey(key);
+    try {
+      await onBatchModeration(group.targets, "mute");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   return (
-    <section className="flex h-full min-h-[520px] flex-col rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+    <section className="flex h-full min-h-[540px] flex-col rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      {/* Cabecera y pestañas */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3 dark:border-zinc-800">
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
             Muro de Moderación
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            Umbral de detección: riesgo igual o mayor a 50%
+            Análisis en tiempo real y detección de patrones repetidos
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-950">
           <button
             type="button"
-            onClick={() => setFilter("all")}
+            onClick={() => handleTabChange("all")}
             className={`rounded-md px-2.5 py-1 font-medium transition ${
-              filter === "all"
+              tab === "all"
                 ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
                 : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
             }`}
@@ -70,44 +256,180 @@ export function ModerationWall({
           </button>
           <button
             type="button"
-            onClick={() => setFilter("bots")}
+            onClick={() => handleTabChange("bots")}
             className={`rounded-md px-2.5 py-1 font-medium transition ${
-              filter === "bots"
+              tab === "bots"
                 ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
                 : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
             }`}
           >
-            Bots
+            Bots ({botTotalCount})
           </button>
           <button
             type="button"
-            onClick={() => setFilter("safe")}
+            onClick={() => handleTabChange("repeated_bots")}
             className={`rounded-md px-2.5 py-1 font-medium transition ${
-              filter === "safe"
+              tab === "repeated_bots"
+                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+            }`}
+          >
+            Repetidos ({botPatternGroups.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTabChange("safe")}
+            className={`rounded-md px-2.5 py-1 font-medium transition ${
+              tab === "safe"
                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                 : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
             }`}
           >
-            Seguros
+            Seguros ({safeTotalCount})
           </button>
         </div>
       </div>
 
+      {/* Barra de filtros y ordenamiento */}
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-800">
+        <div className="relative min-w-[180px] flex-1">
+          <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Filtrar por usuario o comentario..."
+            className="w-full rounded-md border border-zinc-300 bg-zinc-50 py-1.5 pl-8 pr-2.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <FunnelIcon className="h-3.5 w-3.5 text-zinc-400" />
+          <select
+            value={platformFilter}
+            onChange={(e) => {
+              setPlatformFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="rounded-md border border-zinc-300 bg-zinc-50 px-2 py-1.5 text-xs text-zinc-800 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+          >
+            <option value="all">Todas las plataformas</option>
+            <option value="twitch">Twitch</option>
+            <option value="kick">Kick</option>
+            <option value="youtube">YouTube</option>
+            <option value="local">Local</option>
+          </select>
+        </div>
+
+        {tab !== "repeated_bots" && (
+          <select
+            value={sortBy}
+            onChange={(e) => {
+              setSortBy(e.target.value as SortOrder);
+              setCurrentPage(1);
+            }}
+            className="rounded-md border border-zinc-300 bg-zinc-50 px-2 py-1.5 text-xs text-zinc-800 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+          >
+            <option value="recent">Más recientes</option>
+            <option value="most_repeated">Más repetidos</option>
+            <option value="risk_desc">Mayor riesgo</option>
+          </select>
+        )}
+
+        <select
+          value={pageSize}
+          onChange={(e) => {
+            setPageSize(Number(e.target.value));
+            setCurrentPage(1);
+          }}
+          className="rounded-md border border-zinc-300 bg-zinc-50 px-2 py-1.5 text-xs text-zinc-800 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+        >
+          <option value={10}>10 / pág</option>
+          <option value={20}>20 / pág</option>
+          <option value={50}>50 / pág</option>
+        </select>
+      </div>
+
+      {/* Lista paginada */}
       <div className="mt-3 flex-1 space-y-2.5 overflow-y-auto pr-1">
-        {filtered.length === 0 ? (
-          <div className="flex h-full min-h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 p-6 text-center dark:border-zinc-800 dark:bg-zinc-950/40">
+        {totalItems === 0 ? (
+          <div className="flex h-full min-h-[260px] flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 p-6 text-center dark:border-zinc-800 dark:bg-zinc-950/40">
             <ShieldCheckIcon className="mb-2 h-8 w-8 text-zinc-400 dark:text-zinc-600" />
             <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-              Sin mensajes en pantalla
+              Sin resultados para los filtros actuales
             </p>
             <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
-              Conecta un enlace en el panel izquierdo o envía mensajes con el
-              simulador local.
+              Conecta un stream, inyecta tráfico desde el simulador o ajusta los
+              filtros de búsqueda.
             </p>
           </div>
+        ) : tab === "repeated_bots" ? (
+          pagedGroups.map((group) => (
+            <article
+              key={group.key}
+              className="rounded-lg border border-amber-300 bg-amber-50/50 p-3.5 dark:border-amber-500/30 dark:bg-amber-950/15"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-rose-500/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-rose-700 dark:text-rose-300">
+                    {group.count} repeticiones
+                  </span>
+                  <span className="rounded-md bg-zinc-200/80 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                    {group.targets.length}{" "}
+                    {group.targets.length === 1 ? "cuenta" : "cuentas"}
+                  </span>
+                  {group.platforms.map((plat) => (
+                    <span
+                      key={plat}
+                      className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-[10px] font-medium uppercase text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                    >
+                      {plat}
+                    </span>
+                  ))}
+                </div>
+
+                <span className="text-xs font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                  Riesgo máx. {group.maxRisk}%
+                </span>
+              </div>
+
+              <p className="mt-2 break-words text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                {group.sampleText}
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                  Cuentas:{" "}
+                  {group.targets
+                    .slice(0, 5)
+                    .map((t) => `@${t.username}`)
+                    .join(", ")}
+                  {group.targets.length > 5
+                    ? ` y ${group.targets.length - 5} más`
+                    : ""}
+                </p>
+
+                <button
+                  type="button"
+                  disabled={group.allMuted || busyKey === `batch-${group.key}`}
+                  onClick={() => handleBatchMute(group)}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/40 dark:bg-zinc-900 dark:text-rose-300 dark:hover:bg-rose-500/15"
+                >
+                  <SpeakerXMarkIcon className="h-3.5 w-3.5" />
+                  {group.allMuted
+                    ? "Cuentas silenciadas"
+                    : `Silenciar (${group.targets.length})`}
+                </button>
+              </div>
+            </article>
+          ))
         ) : (
-          filtered.map((msg) => {
+          pagedMessages.map((msg) => {
             const isBot = msg.es_bot;
+            const reps = repetitionCounts.get(getNormalizedKey(msg)) || 1;
             const hora = new Date(msg.timestamp * 1000).toLocaleTimeString(
               "es-ES",
               {
@@ -127,7 +449,7 @@ export function ModerationWall({
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {isBot ? (
                       <ExclamationTriangleIcon className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                     ) : (
@@ -139,6 +461,11 @@ export function ModerationWall({
                     <span className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-[10px] font-medium uppercase text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
                       {msg.plataforma}
                     </span>
+                    {reps > 1 && (
+                      <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                        {reps}x repetido
+                      </span>
+                    )}
                     {msg.estado_usuario !== "activo" && (
                       <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                         {msg.estado_usuario === "silenciado"
@@ -212,6 +539,41 @@ export function ModerationWall({
           })
         )}
       </div>
+
+      {/* Paginación */}
+      {totalItems > 0 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 text-xs dark:border-zinc-800">
+          <span className="text-zinc-500 dark:text-zinc-400">
+            Mostrando {startIndex + 1}–{endIndex} de {totalItems}
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            >
+              <ChevronLeftIcon className="h-3.5 w-3.5" />
+              Anterior
+            </button>
+
+            <span className="px-2 tabular-nums text-zinc-600 dark:text-zinc-400">
+              {safePage} / {totalPages}
+            </span>
+
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            >
+              Siguiente
+              <ChevronRightIcon className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -20,6 +20,7 @@ export type ChatEvent = {
   alerta_id: number | null;
   username: string;
   texto: string;
+  texto_normalizado?: string;
   timestamp: number;
   plataforma: Platform | string;
   riesgo: number;

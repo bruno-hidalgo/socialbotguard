@@ -39,6 +39,16 @@ class ModerationActionRequest(BaseModel):
     action: Literal["mute", "false_positive", "reset"]
 
 
+class ModerationTarget(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    plataforma: str = Field(default="local", min_length=1, max_length=32)
+
+
+class BatchModerationRequest(BaseModel):
+    targets: list[ModerationTarget] = Field(..., min_length=1, max_length=100)
+    action: Literal["mute", "false_positive", "reset"]
+
+
 class ConnectionManager:
     """Administra clientes WebSocket conectados del frontend."""
 
@@ -71,7 +81,7 @@ class AppState:
         self.db = DatabaseManager(database_url=database_url)
         self.motor = MotorHeuristico()
         self.ws_manager = ConnectionManager()
-        self.recent_messages: deque[dict[str, Any]] = deque(maxlen=120)
+        self.recent_messages: deque[dict[str, Any]] = deque(maxlen=500)
         self.total_procesados = 0
         self.trafico_seguro = 0
         self.spam_bloqueado = 0
@@ -144,6 +154,56 @@ class AppState:
             }
         )
         return evento
+
+    async def aplicar_moderacion(
+        self,
+        targets: list[tuple[str, str]],
+        action: Literal["mute", "false_positive", "reset"],
+    ) -> list[dict[str, Any]]:
+        """Aplica una acción de moderación en BD, motor heurístico y caché RAM."""
+        estado_map = {
+            "mute": "silenciado",
+            "false_positive": "falso_positivo",
+            "reset": "activo",
+        }
+        nuevo_estado = estado_map[action]
+        unique_targets: dict[tuple[str, str], str] = {}
+        for username, plataforma in targets:
+            key = (username.lower(), plataforma.lower())
+            unique_targets.setdefault(key, username)
+
+        updated_rows: list[dict[str, Any]] = []
+        for ( _user_low, plat_low), original_name in unique_targets.items():
+            row = self.db.actualizar_estado_usuario(original_name, plat_low, nuevo_estado)
+            self.motor.set_user_state(plat_low, original_name, nuevo_estado)
+            updated_rows.append(row)
+
+        for item in self.recent_messages:
+            key = (item["username"].lower(), item["plataforma"].lower())
+            if key in unique_targets:
+                estaba_bot = item["es_bot"]
+                item["estado_usuario"] = nuevo_estado
+                if nuevo_estado == "falso_positivo":
+                    item["es_bot"] = False
+                    if estaba_bot:
+                        self.spam_bloqueado = max(0, self.spam_bloqueado - 1)
+                        self.trafico_seguro += 1
+                elif nuevo_estado == "silenciado":
+                    item["es_bot"] = True
+                    item["riesgo"] = 100
+                    if not estaba_bot:
+                        self.trafico_seguro = max(0, self.trafico_seguro - 1)
+                        self.spam_bloqueado += 1
+
+        for row in updated_rows:
+            await self.ws_manager.broadcast(
+                {
+                    "type": "moderation_update",
+                    "data": row,
+                    "metrics": self.get_metrics(),
+                }
+            )
+        return updated_rows
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
@@ -225,41 +285,16 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.post("/api/moderation/action")
     async def moderation_action(req: ModerationActionRequest) -> dict[str, Any]:
-        estado_map = {
-            "mute": "silenciado",
-            "false_positive": "falso_positivo",
-            "reset": "activo",
-        }
-        nuevo_estado = estado_map[req.action]
-        plataforma = req.plataforma.lower()
+        rows = await state.aplicar_moderacion([(req.username, req.plataforma)], req.action)
+        return {"usuario": rows[0], "metrics": state.get_metrics()}
 
-        row = state.db.actualizar_estado_usuario(req.username, plataforma, nuevo_estado)
-        state.motor.set_user_state(plataforma, req.username, nuevo_estado)
-
-        # Actualizar tarjetas recientes en RAM para reflejar la acción al instante
-        for item in state.recent_messages:
-            if item["username"].lower() == req.username.lower() and item["plataforma"] == plataforma:
-                estaba_bot = item["es_bot"]
-                item["estado_usuario"] = nuevo_estado
-                if nuevo_estado == "falso_positivo":
-                    item["es_bot"] = False
-                    if estaba_bot:
-                        state.spam_bloqueado = max(0, state.spam_bloqueado - 1)
-                        state.trafico_seguro += 1
-                elif nuevo_estado == "silenciado":
-                    item["es_bot"] = True
-                    item["riesgo"] = 100
-                    if not estaba_bot:
-                        state.trafico_seguro = max(0, state.trafico_seguro - 1)
-                        state.spam_bloqueado += 1
-
-        payload = {
-            "type": "moderation_update",
-            "data": row,
-            "metrics": state.get_metrics(),
-        }
-        await state.ws_manager.broadcast(payload)
-        return {"usuario": row, "metrics": state.get_metrics()}
+    @app.post("/api/moderation/batch")
+    async def moderation_batch(req: BatchModerationRequest) -> dict[str, Any]:
+        rows = await state.aplicar_moderacion(
+            [(t.username, t.plataforma) for t in req.targets],
+            req.action,
+        )
+        return {"actualizados": len(rows), "metrics": state.get_metrics()}
 
     @app.get("/api/alerts")
     async def get_alerts(limit: int = 50) -> dict[str, Any]:

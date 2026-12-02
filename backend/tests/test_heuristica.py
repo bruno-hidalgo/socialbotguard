@@ -118,6 +118,17 @@ def test_api_local_sqlite_y_moderacion(tmp_path) -> None:
         assert mod.status_code == 200
         assert mod.json()["usuario"]["estado"] == "falso_positivo"
 
+        # Silenciado en lote
+        batch = client.post(
+            "/api/moderation/batch",
+            json={
+                "targets": [{"username": "bot_feria", "plataforma": "local"}],
+                "action": "mute",
+            },
+        )
+        assert batch.status_code == 200
+        assert batch.json()["actualizados"] == 1
+
         # Verificar WebSocket snapshot
         with client.websocket_connect("/ws") as ws:
             snap = ws.receive_json()

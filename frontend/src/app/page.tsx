@@ -104,7 +104,7 @@ export default function DashboardPage() {
             }
           } else if (payload.type === "chat_message") {
             const msg: ChatEvent = payload.data;
-            setMessages((prev) => [msg, ...prev].slice(0, 120));
+            setMessages((prev) => [msg, ...prev].slice(0, 500));
             if (payload.metrics) setMetrics(payload.metrics);
             pushTimelinePoint(msg.es_bot);
           } else if (payload.type === "stream_status") {
@@ -199,12 +199,23 @@ export default function DashboardPage() {
   const handleModerationAction = async (
     username: string,
     plataforma: string,
-    action: "mute" | "false_positive"
+    action: "mute" | "false_positive" | "reset"
   ) => {
     await fetch(`${API_BASE}/api/moderation/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, plataforma, action }),
+    });
+  };
+
+  const handleBatchModeration = async (
+    targets: Array<{ username: string; plataforma: string }>,
+    action: "mute" | "false_positive" | "reset"
+  ) => {
+    await fetch(`${API_BASE}/api/moderation/batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targets, action }),
     });
   };
 
@@ -260,6 +271,7 @@ export default function DashboardPage() {
           <ModerationWall
             messages={messages}
             onModerationAction={handleModerationAction}
+            onBatchModeration={handleBatchModeration}
           />
         </div>
 
