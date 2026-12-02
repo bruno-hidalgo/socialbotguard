@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from heuristica import MotorHeuristico, es_mayuscula_sostenida, normalizar_texto
+from listeners.kick_listener import _extraer_chat_event
 from main import create_app
 from platform_router import parse_stream_url
 
@@ -64,6 +65,18 @@ def test_parse_stream_url() -> None:
 
     with pytest.raises(ValueError):
         parse_stream_url("https://example.com/no-soportado")
+
+
+def test_kick_extraer_chat_event() -> None:
+    msg = _extraer_chat_event(
+        "App\\Events\\ChatMessageEvent",
+        {"sender": {"username": "viewer1"}, "content": "hola [emote:37226:KEKW]"},
+    )
+    assert msg is not None
+    assert msg["username"] == "viewer1"
+    assert msg["texto"] == "hola :KEKW:"
+    assert msg["plataforma"] == "kick"
+    assert _extraer_chat_event("App\\Events\\MessageDeletedEvent", {}) is None
 
 
 def test_api_local_sqlite_y_moderacion(tmp_path) -> None:
