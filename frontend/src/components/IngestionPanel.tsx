@@ -2,21 +2,20 @@
 
 import { useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
-  FlaskConical,
-  Link2,
-  Play,
-  PowerOff,
-  Radio,
-  Send,
-  Zap,
-} from "lucide-react";
+  BeakerIcon,
+  BoltIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  LinkIcon,
+  PaperAirplaneIcon,
+  PlayIcon,
+  SignalIcon,
+  StopIcon,
+} from "@heroicons/react/24/outline";
 import type { StreamStatus } from "@/types/chat";
 
 interface IngestionPanelProps {
   streamStatus: StreamStatus;
-  wsConnected: boolean;
   onConnectStream: (url: string) => Promise<void>;
   onDisconnectStream: () => Promise<void>;
   onSimulate: (payload: {
@@ -28,16 +27,15 @@ interface IngestionPanelProps {
   }) => Promise<void>;
 }
 
-const PLATFORM_LABELS: Record<string, { label: string; badge: string }> = {
-  twitch: { label: "Twitch", badge: "bg-purple-500/20 text-purple-300 border-purple-500/40" },
-  kick: { label: "Kick", badge: "bg-lime-500/20 text-lime-300 border-lime-500/40" },
-  youtube: { label: "YouTube Live", badge: "bg-rose-500/20 text-rose-300 border-rose-500/40" },
-  local: { label: "Simulador Local", badge: "bg-sky-500/20 text-sky-300 border-sky-500/40" },
+const PLATFORM_LABELS: Record<string, string> = {
+  twitch: "Twitch",
+  kick: "Kick",
+  youtube: "YouTube Live",
+  local: "Local",
 };
 
 export function IngestionPanel({
   streamStatus,
-  wsConnected,
   onConnectStream,
   onDisconnectStream,
   onSimulate,
@@ -48,8 +46,12 @@ export function IngestionPanel({
 
   const [simOpen, setSimOpen] = useState(true);
   const [simUser, setSimUser] = useState("spam_bot_01");
-  const [simText, setSimText] = useState("GANA SEGUIDORES GRATIS EN https://spam-demo.test");
-  const [simPlatform, setSimPlatform] = useState<"local" | "twitch" | "kick" | "youtube">("local");
+  const [simText, setSimText] = useState(
+    "GANA SEGUIDORES GRATIS EN https://spam-demo.test"
+  );
+  const [simPlatform, setSimPlatform] = useState<
+    "local" | "twitch" | "kick" | "youtube"
+  >("local");
   const [simReps, setSimReps] = useState(3);
   const [simBusy, setSimBusy] = useState(false);
 
@@ -64,7 +66,9 @@ export function IngestionPanel({
     try {
       await onConnectStream(url.trim());
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "No se pudo conectar al stream.");
+      setFormError(
+        err instanceof Error ? err.message : "No se pudo conectar al stream."
+      );
     } finally {
       setLoading(false);
     }
@@ -103,7 +107,7 @@ export function IngestionPanel({
       if (preset === "safe") {
         await onSimulate({
           username: `viewer_${Math.floor(10 + Math.random() * 89)}`,
-          texto: "Buen directo! Saludos desde la demo local",
+          texto: "Buen directo, saludos desde la prueba local",
           plataforma: "local",
           repeticiones: 1,
           intervalo_ms: 0,
@@ -122,49 +126,35 @@ export function IngestionPanel({
     }
   };
 
-  const isActive = streamStatus.status === "connected" || streamStatus.status === "connecting";
-  const platformInfo = streamStatus.plataforma
-    ? PLATFORM_LABELS[streamStatus.plataforma]
+  const isActive =
+    streamStatus.status === "connected" || streamStatus.status === "connecting";
+  const platformName = streamStatus.plataforma
+    ? PLATFORM_LABELS[streamStatus.plataforma] || streamStatus.plataforma
     : null;
 
   return (
-    <aside className="flex h-full flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 shadow-xl backdrop-blur">
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-            Panel de Ingestión
-          </h2>
-          <p className="text-xs text-slate-400">Conexión multiplataforma en vivo</p>
-        </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-            wsConnected
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-              : "border-amber-500/40 bg-amber-500/15 text-amber-300"
-          }`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              wsConnected ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
-            }`}
-          />
-          {wsConnected ? "WS Activo" : "WS Reconectando"}
-        </span>
+    <aside className="flex h-full flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="border-b border-zinc-200 pb-3 dark:border-zinc-800">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+          Ingestión
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+          Conecta un chat público por URL
+        </p>
       </div>
 
-      {/* Formulario URL */}
       <form onSubmit={handleAnalyze} className="space-y-3">
-        <label className="block text-xs font-medium text-slate-300">
-          Pega el enlace del Live (Twitch, Kick, YouTube)
+        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+          Enlace del Live (Twitch, Kick, YouTube)
         </label>
         <div className="relative">
-          <Link2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <LinkIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://twitch.tv/canal o kick.com/canal"
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            placeholder="https://twitch.tv/canal"
+            className="w-full rounded-lg border border-zinc-300 bg-zinc-50 py-2 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-zinc-400"
           />
         </div>
 
@@ -172,9 +162,9 @@ export function IngestionPanel({
           <button
             type="submit"
             disabled={loading}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-3 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
           >
-            <Play className="h-4 w-4" />
+            <PlayIcon className="h-4 w-4" />
             {loading && !isActive ? "Conectando..." : "Analizar Stream"}
           </button>
 
@@ -183,105 +173,103 @@ export function IngestionPanel({
               type="button"
               onClick={handleDisconnect}
               disabled={loading}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2.5 text-sm font-medium text-rose-300 transition hover:bg-rose-500/25"
-              title="Desconectar stream actual"
+              className="flex items-center justify-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 transition hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
             >
-              <PowerOff className="h-4 w-4" />
+              <StopIcon className="h-4 w-4" />
               Detener
             </button>
           )}
         </div>
 
         {formError && (
-          <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <p className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
             {formError}
           </p>
         )}
       </form>
 
-      {/* Indicador de estado del stream */}
-      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+      <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
         <div className="flex items-center justify-between">
-          <span className="flex items-center gap-2 text-xs font-medium text-slate-300">
-            <Radio
+          <span className="flex items-center gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <SignalIcon
               className={`h-4 w-4 ${
                 streamStatus.status === "connected"
-                  ? "text-emerald-400 animate-pulse"
+                  ? "text-emerald-500"
                   : streamStatus.status === "connecting"
-                  ? "text-amber-400 animate-spin"
+                  ? "text-amber-500"
                   : streamStatus.status === "error"
-                  ? "text-rose-400"
-                  : "text-slate-500"
+                  ? "text-rose-500"
+                  : "text-zinc-400"
               }`}
             />
-            Estado del Stream
+            Estado
           </span>
-          <span className="text-xs font-semibold capitalize text-slate-200">
+          <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
             {streamStatus.status === "connected"
               ? "Conectado"
               : streamStatus.status === "connecting"
               ? "Conectando..."
               : streamStatus.status === "error"
               ? "Error"
-              : "En espera"}
+              : "Inactivo"}
           </span>
         </div>
 
-        {platformInfo && streamStatus.identificador && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
-            <span
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${platformInfo.badge}`}
-            >
-              {platformInfo.label}
+        {platformName && streamStatus.identificador && (
+          <div className="mt-2 flex items-center justify-between border-t border-zinc-200 pt-2 text-xs dark:border-zinc-800">
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              {platformName}
             </span>
-            <span className="truncate text-xs text-slate-300">
+            <span className="truncate text-zinc-500 dark:text-zinc-400">
               @{streamStatus.identificador}
             </span>
           </div>
         )}
 
         {streamStatus.error && (
-          <p className="mt-2 text-xs text-rose-300">{streamStatus.error}</p>
+          <p className="mt-2 text-xs text-rose-600 dark:text-rose-400">
+            {streamStatus.error}
+          </p>
         )}
       </div>
 
-      {/* Acordeón secundario: Modo Simulador */}
-      <div className="mt-auto rounded-xl border border-slate-800 bg-slate-950/60">
+      {/* Acordeón Modo Simulador */}
+      <div className="mt-auto rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
         <button
           type="button"
           onClick={() => setSimOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-3.5 py-3 text-left"
+          className="flex w-full items-center justify-between px-3 py-2.5 text-left"
         >
-          <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300">
-            <FlaskConical className="h-4 w-4" />
-            Modo Simulador (Local)
+          <span className="flex items-center gap-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+            <BeakerIcon className="h-4 w-4 text-zinc-500 dark:text-zinc-400" />
+            Modo Simulador
           </span>
           {simOpen ? (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
+            <ChevronUpIcon className="h-4 w-4 text-zinc-400" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
+            <ChevronDownIcon className="h-4 w-4 text-zinc-400" />
           )}
         </button>
 
         {simOpen && (
-          <div className="space-y-3 border-t border-slate-800 px-3.5 py-3">
+          <div className="space-y-3 border-t border-zinc-200 px-3 py-3 dark:border-zinc-800">
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled={simBusy}
                 onClick={() => triggerPreset("safe")}
-                className="rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
               >
-                + Tráfico Seguro
+                Mensaje Seguro
               </button>
               <button
                 type="button"
                 disabled={simBusy}
                 onClick={() => triggerPreset("bot")}
-                className="flex items-center justify-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/25 disabled:opacity-50"
+                className="flex items-center justify-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
               >
-                <Zap className="h-3.5 w-3.5" />
-                Ataque Bot (4x)
+                <BoltIcon className="h-3.5 w-3.5" />
+                Ráfaga Bot (4x)
               </button>
             </div>
 
@@ -292,14 +280,16 @@ export function IngestionPanel({
                   value={simUser}
                   onChange={(e) => setSimUser(e.target.value)}
                   placeholder="Usuario"
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                  className="rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
                 />
                 <select
                   value={simPlatform}
                   onChange={(e) =>
-                    setSimPlatform(e.target.value as "local" | "twitch" | "kick" | "youtube")
+                    setSimPlatform(
+                      e.target.value as "local" | "twitch" | "kick" | "youtube"
+                    )
                   }
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                  className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
                 >
                   <option value="local">Local</option>
                   <option value="twitch">Twitch</option>
@@ -313,29 +303,31 @@ export function IngestionPanel({
                 value={simText}
                 onChange={(e) => setSimText(e.target.value)}
                 placeholder="Mensaje a simular..."
-                className="w-full resize-none rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                className="w-full resize-none rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
               />
 
               <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
                   Ráfaga:
                   <input
                     type="number"
                     min={1}
                     max={20}
                     value={simReps}
-                    onChange={(e) => setSimReps(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-14 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+                    onChange={(e) =>
+                      setSimReps(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="w-12 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                   />
                 </label>
 
                 <button
                   type="submit"
                   disabled={simBusy}
-                  className="flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  Inyectar
+                  <PaperAirplaneIcon className="h-3.5 w-3.5" />
+                  Enviar
                 </button>
               </div>
             </form>

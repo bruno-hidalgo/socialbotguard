@@ -1,17 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Shield } from "lucide-react";
+import { MoonIcon, SunIcon } from "@heroicons/react/24/outline";
 import { IngestionPanel } from "@/components/IngestionPanel";
 import { LiveMetrics } from "@/components/LiveMetrics";
 import { ModerationWall } from "@/components/ModerationWall";
-import type { ChatEvent, Metrics, StreamStatus, TimelinePoint } from "@/types/chat";
+import type {
+  ChatEvent,
+  Metrics,
+  StreamStatus,
+  TimelinePoint,
+} from "@/types/chat";
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
+  "http://localhost:8000";
 const WS_URL =
-  process.env.NEXT_PUBLIC_WS_URL ||
-  API_BASE.replace(/^http/, "ws") + "/ws";
+  process.env.NEXT_PUBLIC_WS_URL || API_BASE.replace(/^http/, "ws") + "/ws";
 
 const INITIAL_STATUS: StreamStatus = {
   connected: false,
@@ -29,13 +34,28 @@ const INITIAL_METRICS: Metrics = {
 };
 
 export default function DashboardPage() {
-  const [streamStatus, setStreamStatus] = useState<StreamStatus>(INITIAL_STATUS);
+  const [streamStatus, setStreamStatus] =
+    useState<StreamStatus>(INITIAL_STATUS);
   const [metrics, setMetrics] = useState<Metrics>(INITIAL_METRICS);
   const [messages, setMessages] = useState<ChatEvent[]>([]);
   const [timeline, setTimeline] = useState<TimelinePoint[]>([]);
-  const [wsConnected, setWsConnected] = useState(false);
+  const [isDark, setIsDark] = useState(true);
 
   const wsRef = useRef<WebSocket | null>(null);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("sbg-theme");
+    const dark = saved ? saved === "dark" : true;
+    setIsDark(dark);
+    document.documentElement.classList.toggle("dark", dark);
+  }, []);
+
+  const toggleTheme = () => {
+    const nextDark = !isDark;
+    setIsDark(nextDark);
+    localStorage.setItem("sbg-theme", nextDark ? "dark" : "light");
+    document.documentElement.classList.toggle("dark", nextDark);
+  };
 
   const pushTimelinePoint = useCallback((isBot: boolean) => {
     const label = new Date().toLocaleTimeString("es-ES", {
@@ -71,11 +91,6 @@ export default function DashboardPage() {
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
 
-      ws.onopen = () => {
-        if (!active) return;
-        setWsConnected(true);
-      };
-
       ws.onmessage = (event) => {
         if (!active) return;
         try {
@@ -100,14 +115,20 @@ export default function DashboardPage() {
             setMessages((prev) =>
               prev.map((m) => {
                 if (
-                  m.username.toLowerCase() === String(updatedUser.username).toLowerCase() &&
+                  m.username.toLowerCase() ===
+                    String(updatedUser.username).toLowerCase() &&
                   m.plataforma === updatedUser.plataforma
                 ) {
                   const estado = updatedUser.estado;
                   return {
                     ...m,
                     estado_usuario: estado,
-                    es_bot: estado === "silenciado" ? true : estado === "falso_positivo" ? false : m.es_bot,
+                    es_bot:
+                      estado === "silenciado"
+                        ? true
+                        : estado === "falso_positivo"
+                        ? false
+                        : m.es_bot,
                     riesgo: estado === "silenciado" ? 100 : m.riesgo,
                   };
                 }
@@ -122,7 +143,6 @@ export default function DashboardPage() {
 
       ws.onclose = () => {
         if (!active) return;
-        setWsConnected(false);
         reconnectTimer = setTimeout(connectWs, 2000);
       };
 
@@ -193,35 +213,43 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950">
-      <header className="border-b border-slate-800/80 bg-slate-950/70 px-6 py-3 backdrop-blur">
+    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+      <header className="border-b border-zinc-200 bg-white px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mx-auto flex max-w-[1600px] items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-500/40">
-              <Shield className="h-5 w-5 text-emerald-400" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-white">
-                SocialBotGuard
-              </h1>
-              <p className="text-xs text-slate-400">
-                Detector heurístico multiplataforma de bots y spam en tiempo real
-              </p>
-            </div>
+          <div>
+            <h1 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              SocialBotGuard
+            </h1>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Moderación heurística de chats en vivo
+            </p>
           </div>
 
-          <span className="hidden rounded-full border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-400 sm:inline-block">
-            Modo Local Activo · API {API_BASE}
-          </span>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? "Cambiar a tema claro" : "Cambiar a tema oscuro"}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+          >
+            {isDark ? (
+              <>
+                <SunIcon className="h-4 w-4" />
+                Claro
+              </>
+            ) : (
+              <>
+                <MoonIcon className="h-4 w-4" />
+                Oscuro
+              </>
+            )}
+          </button>
         </div>
       </header>
 
-      {/* Grid de 3 columnas a pantalla completa */}
-      <main className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-4 p-4 lg:h-[calc(100vh-65px)] lg:grid-cols-12">
+      <main className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-4 p-4 lg:h-[calc(100vh-61px)] lg:grid-cols-12">
         <div className="lg:col-span-3 lg:h-full lg:overflow-y-auto">
           <IngestionPanel
             streamStatus={streamStatus}
-            wsConnected={wsConnected}
             onConnectStream={handleConnectStream}
             onDisconnectStream={handleDisconnectStream}
             onSimulate={handleSimulate}
@@ -239,6 +267,7 @@ export default function DashboardPage() {
           <LiveMetrics
             metrics={metrics}
             timeline={timeline}
+            isDark={isDark}
             onResetMetrics={handleResetMetrics}
           />
         </div>
