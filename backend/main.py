@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import csv
+import io
 import os
 import time
 from collections import deque
@@ -10,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -47,6 +50,11 @@ class ModerationTarget(BaseModel):
 class BatchModerationRequest(BaseModel):
     targets: list[ModerationTarget] = Field(..., min_length=1, max_length=100)
     action: Literal["mute", "false_positive", "reset"]
+
+
+class RuleCreateRequest(BaseModel):
+    tipo: Literal["blacklist", "whitelist"]
+    patron: str = Field(..., min_length=2, max_length=120)
 
 
 class ConnectionManager:
@@ -86,6 +94,7 @@ class AppState:
         self.trafico_seguro = 0
         self.spam_bloqueado = 0
         self._msg_seq = 0
+        self._top_users_cache: list[dict[str, Any]] = []
 
         async def _on_message(msg: dict[str, Any]) -> None:
             await self.procesar_mensaje(msg)
@@ -95,11 +104,66 @@ class AppState:
 
         self.router = PlatformRouter(on_message=_on_message, on_status_change=_on_status)
 
+    def sync_rules_to_motor(self) -> list[dict[str, Any]]:
+        rules = self.db.listar_reglas()
+        blacklist = [r["patron"] for r in rules if r["tipo"] == "blacklist"]
+        whitelist = [r["patron"] for r in rules if r["tipo"] == "whitelist"]
+        self.motor.set_rules(blacklist, whitelist)
+        return rules
+
+    def refresh_top_users(self) -> list[dict[str, Any]]:
+        self._top_users_cache = self.db.listar_usuarios(
+            solo_reincidentes=True,
+            limite=5,
+        )
+        return self._top_users_cache
+
+    def compute_chat_health(self) -> dict[str, Any]:
+        ahora = time.time()
+        ventana = [m for m in self.recent_messages if (ahora - m["timestamp"]) <= 60.0]
+        if not ventana:
+            ventana = list(self.recent_messages)[:30]
+
+        if not ventana:
+            return {
+                "estado": "Normal",
+                "tasa_bots": 0,
+                "raid_activo": False,
+                "recomendacion": "Sin tráfico reciente. Esperando mensajes.",
+            }
+
+        bots_ventana = [m for m in ventana if m["es_bot"]]
+        tasa = round((len(bots_ventana) / len(ventana)) * 100)
+        raid_activo = any(bool(m.get("es_raid")) for m in bots_ventana)
+
+        if raid_activo or tasa >= 40:
+            estado = "Bajo Ataque"
+            recomendacion = (
+                "Ataque activo o raid detectado. Activa modo lento o solo seguidores y bloquea los patrones repetidos."
+            )
+        elif tasa >= 15:
+            estado = "Sospechoso"
+            recomendacion = (
+                "Aumento de spam reciente. Revisa la pestaña Repetidos y silencia cuentas reincidentes."
+            )
+        else:
+            estado = "Normal"
+            recomendacion = "Tráfico estable. No se requieren restricciones adicionales."
+
+        return {
+            "estado": estado,
+            "tasa_bots": tasa,
+            "raid_activo": raid_activo,
+            "recomendacion": recomendacion,
+        }
+
     def get_metrics(self) -> dict[str, Any]:
         return {
             "total_procesados": self.total_procesados,
             "trafico_seguro": self.trafico_seguro,
             "spam_bloqueado": self.spam_bloqueado,
+            "salud": self.compute_chat_health(),
+            "top_reincidentes": self._top_users_cache,
         }
 
     def reset_metrics(self) -> dict[str, Any]:
@@ -108,6 +172,7 @@ class AppState:
         self.spam_bloqueado = 0
         self.recent_messages.clear()
         self.motor.reset()
+        self.refresh_top_users()
         return self.get_metrics()
 
     async def procesar_mensaje(self, mensaje: dict[str, Any]) -> dict[str, Any]:
@@ -120,7 +185,6 @@ class AppState:
             motivos=evaluado["motivos"],
             texto=evaluado["texto"],
         )
-        # Sincronizar estado persistido en caso de que el usuario ya estuviera moderado
         estado_db = db_info["estado_usuario"]
         if estado_db != evaluado["estado_usuario"]:
             self.motor.set_user_state(evaluado["plataforma"], evaluado["username"], estado_db)
@@ -136,6 +200,7 @@ class AppState:
         self.total_procesados += 1
         if evaluado["es_bot"]:
             self.spam_bloqueado += 1
+            self.refresh_top_users()
         else:
             self.trafico_seguro += 1
 
@@ -173,7 +238,7 @@ class AppState:
             unique_targets.setdefault(key, username)
 
         updated_rows: list[dict[str, Any]] = []
-        for ( _user_low, plat_low), original_name in unique_targets.items():
+        for (_user_low, plat_low), original_name in unique_targets.items():
             row = self.db.actualizar_estado_usuario(original_name, plat_low, nuevo_estado)
             self.motor.set_user_state(plat_low, original_name, nuevo_estado)
             updated_rows.append(row)
@@ -195,6 +260,7 @@ class AppState:
                         self.trafico_seguro = max(0, self.trafico_seguro - 1)
                         self.spam_bloqueado += 1
 
+        self.refresh_top_users()
         for row in updated_rows:
             await self.ws_manager.broadcast(
                 {
@@ -212,12 +278,14 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         state.db.init_db()
+        state.sync_rules_to_motor()
+        state.refresh_top_users()
         yield
         await state.router.disconnect(emit=False)
 
     app = FastAPI(
         title="SocialBotGuard API",
-        version="1.0.0",
+        version="1.1.0",
         description="Moderación y analítica heurística en tiempo real para chats en vivo",
         lifespan=lifespan,
     )
@@ -250,8 +318,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.post("/api/stream/connect")
     async def stream_connect(req: ConnectRequest) -> dict[str, Any]:
         try:
-            status = await state.router.connect(req.url)
-            return status
+            return await state.router.connect(req.url)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -261,8 +328,6 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.post("/api/simulate")
     async def simulate_messages(req: SimulateMessageRequest) -> dict[str, Any]:
-        import asyncio
-
         resultados: list[dict[str, Any]] = []
         for idx in range(req.repeticiones):
             evento = await state.procesar_mensaje(
@@ -298,7 +363,91 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.get("/api/alerts")
     async def get_alerts(limit: int = 50) -> dict[str, Any]:
-        return {"alerts": state.db.listar_alertas(limite=max(1, min(limit, 200)))}
+        return {"alerts": state.db.listar_alertas(limite=max(1, min(limit, 500)))}
+
+    @app.get("/api/users")
+    async def get_users(
+        estado: str | None = None,
+        solo_reincidentes: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        return {
+            "users": state.db.listar_usuarios(
+                estado=estado,
+                solo_reincidentes=solo_reincidentes,
+                limite=max(1, min(limit, 200)),
+            )
+        }
+
+    @app.get("/api/rules")
+    async def get_rules() -> dict[str, Any]:
+        return {"rules": state.db.listar_reglas()}
+
+    @app.post("/api/rules")
+    async def create_rule(req: RuleCreateRequest) -> dict[str, Any]:
+        rule = state.db.crear_regla(req.tipo, req.patron)
+        rules = state.sync_rules_to_motor()
+        await state.ws_manager.broadcast({"type": "rules_update", "data": rules})
+        return {"rule": rule, "rules": rules}
+
+    @app.delete("/api/rules/{rule_id}")
+    async def delete_rule(rule_id: int) -> dict[str, Any]:
+        deleted = state.db.eliminar_regla(rule_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Regla no encontrada.")
+        rules = state.sync_rules_to_motor()
+        await state.ws_manager.broadcast({"type": "rules_update", "data": rules})
+        return {"deleted": True, "rules": rules}
+
+    @app.get("/api/export/alerts")
+    async def export_alerts(format: Literal["csv", "json"] = "csv") -> Response:
+        alerts = state.db.listar_alertas(limite=500)
+        if format == "json":
+            import json
+
+            content = json.dumps({"alerts": alerts}, ensure_ascii=False, indent=2)
+            return Response(
+                content=content,
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": 'attachment; filename="socialbotguard_alertas.json"'
+                },
+            )
+
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(
+            [
+                "id",
+                "fecha_alerta",
+                "plataforma",
+                "username",
+                "estado_usuario",
+                "nivel_riesgo",
+                "motivo",
+                "texto_evidencia",
+            ]
+        )
+        for a in alerts:
+            writer.writerow(
+                [
+                    a["id"],
+                    a["fecha_alerta"],
+                    a["plataforma"],
+                    a["username"],
+                    a["estado_usuario"],
+                    a["nivel_riesgo"],
+                    a["motivo"],
+                    a["texto_evidencia"],
+                ]
+            )
+        return Response(
+            content=output.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="socialbotguard_alertas.csv"'
+            },
+        )
 
     @app.post("/api/metrics/reset")
     async def reset_metrics() -> dict[str, Any]:
@@ -326,11 +475,11 @@ def create_app(database_url: str | None = None) -> FastAPI:
                         "stream": state.router.get_status(),
                         "metrics": state.get_metrics(),
                         "recent_messages": list(state.recent_messages),
+                        "rules": state.db.listar_reglas(),
                     },
                 }
             )
             while True:
-                # Mantener la conexión viva y escuchar pings del cliente si envía alguno
                 await websocket.receive_text()
         except WebSocketDisconnect:
             state.ws_manager.disconnect(websocket)

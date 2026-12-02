@@ -15,7 +15,7 @@ DEFAULT_SQLITE_PATH = BASE_DIR / "socialbotguard.db"
 
 
 class DatabaseManager:
-    """Administra usuarios y alertas en SQLite local o PostgreSQL."""
+    """Administra usuarios, alertas y reglas de moderación en SQLite o PostgreSQL."""
 
     def __init__(self, database_url: str | None = None) -> None:
         raw_url = (database_url or os.getenv("DATABASE_URL") or "").strip()
@@ -59,7 +59,7 @@ class DatabaseManager:
         return conn
 
     def init_db(self) -> None:
-        """Crea las tablas usuarios y alertas si no existen."""
+        """Crea las tablas usuarios, alertas y reglas_texto si no existen."""
         with self._lock:
             with self._connect() as conn:
                 if self.is_postgres:
@@ -89,6 +89,17 @@ class DatabaseManager:
                             );
                             """
                         )
+                        cur.execute(
+                            """
+                            CREATE TABLE IF NOT EXISTS reglas_texto (
+                                id SERIAL PRIMARY KEY,
+                                tipo TEXT NOT NULL,
+                                patron TEXT NOT NULL,
+                                fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                                UNIQUE (tipo, patron)
+                            );
+                            """
+                        )
                     conn.commit()
                 else:
                     conn.execute(
@@ -113,6 +124,17 @@ class DatabaseManager:
                             motivo TEXT NOT NULL,
                             fecha_alerta TEXT NOT NULL,
                             texto_evidencia TEXT NOT NULL
+                        );
+                        """
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS reglas_texto (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            tipo TEXT NOT NULL,
+                            patron TEXT NOT NULL,
+                            fecha_creacion TEXT NOT NULL,
+                            UNIQUE (tipo, patron)
                         );
                         """
                     )
@@ -226,6 +248,115 @@ class DatabaseManager:
                     (limite,),
                 )
                 return [dict(r) for r in cur.fetchall()]
+
+    def listar_usuarios(
+        self,
+        estado: str | None = None,
+        solo_reincidentes: bool = False,
+        limite: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Lista usuarios con su conteo de alertas y riesgo acumulado."""
+        where_clauses: list[str] = []
+        params: list[Any] = []
+        placeholder = "%s" if self.is_postgres else "?"
+
+        if estado:
+            where_clauses.append(f"u.estado = {placeholder}")
+            params.append(estado)
+        if solo_reincidentes:
+            where_clauses.append("u.riesgo_acumulado > 0")
+
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        params.append(limite)
+
+        query = f"""
+            SELECT u.id, u.username, u.plataforma, u.riesgo_acumulado, u.estado,
+                   COUNT(a.id) AS total_alertas
+            FROM usuarios u
+            LEFT JOIN alertas a ON a.usuario_id = u.id
+            {where_sql}
+            GROUP BY u.id
+            ORDER BY u.riesgo_acumulado DESC, total_alertas DESC, u.id DESC
+            LIMIT {placeholder};
+        """
+
+        with self._lock:
+            with self._connect() as conn:
+                if self.is_postgres:
+                    with conn.cursor() as cur:
+                        cur.execute(query, tuple(params))
+                        return [dict(r) for r in cur.fetchall()]
+                cur = conn.execute(query, tuple(params))
+                return [dict(r) for r in cur.fetchall()]
+
+    def crear_regla(self, tipo: str, patron: str) -> dict[str, Any]:
+        """Guarda una regla de lista negra o lista blanca."""
+        patron_limpio = patron.strip().lower()
+        fecha_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                if self.is_postgres:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            INSERT INTO reglas_texto (tipo, patron, fecha_creacion)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (tipo, patron) DO UPDATE SET patron = EXCLUDED.patron
+                            RETURNING id, tipo, patron, fecha_creacion;
+                            """,
+                            (tipo, patron_limpio, fecha_iso),
+                        )
+                        row = dict(cur.fetchone())
+                        if hasattr(row["fecha_creacion"], "isoformat"):
+                            row["fecha_creacion"] = row["fecha_creacion"].isoformat()
+                else:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO reglas_texto (tipo, patron, fecha_creacion)
+                        VALUES (?, ?, ?);
+                        """,
+                        (tipo, patron_limpio, fecha_iso),
+                    )
+                    cur = conn.execute(
+                        "SELECT id, tipo, patron, fecha_creacion FROM reglas_texto WHERE tipo = ? AND patron = ?",
+                        (tipo, patron_limpio),
+                    )
+                    row = dict(cur.fetchone())
+                conn.commit()
+                return row
+
+    def listar_reglas(self) -> list[dict[str, Any]]:
+        """Devuelve todas las reglas configuradas."""
+        with self._lock:
+            with self._connect() as conn:
+                if self.is_postgres:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT id, tipo, patron, fecha_creacion FROM reglas_texto ORDER BY id DESC;"
+                        )
+                        rows = [dict(r) for r in cur.fetchall()]
+                        for row in rows:
+                            if hasattr(row["fecha_creacion"], "isoformat"):
+                                row["fecha_creacion"] = row["fecha_creacion"].isoformat()
+                        return rows
+                cur = conn.execute(
+                    "SELECT id, tipo, patron, fecha_creacion FROM reglas_texto ORDER BY id DESC;"
+                )
+                return [dict(r) for r in cur.fetchall()]
+
+    def eliminar_regla(self, regla_id: int) -> bool:
+        """Elimina una regla por ID."""
+        with self._lock:
+            with self._connect() as conn:
+                if self.is_postgres:
+                    with conn.cursor() as cur:
+                        cur.execute("DELETE FROM reglas_texto WHERE id = %s;", (regla_id,))
+                        deleted = cur.rowcount > 0
+                else:
+                    cur = conn.execute("DELETE FROM reglas_texto WHERE id = ?;", (regla_id,))
+                    deleted = cur.rowcount > 0
+                conn.commit()
+                return deleted
 
     def _upsert_usuario(
         self,

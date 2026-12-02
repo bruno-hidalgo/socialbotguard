@@ -9,13 +9,17 @@ import {
   LinkIcon,
   PaperAirplaneIcon,
   PlayIcon,
+  PlusIcon,
+  ShieldExclamationIcon,
   SignalIcon,
   StopIcon,
+  TrashIcon,
 } from "@heroicons/react/24/outline";
-import type { StreamStatus } from "@/types/chat";
+import type { StreamStatus, TextRule } from "@/types/chat";
 
 interface IngestionPanelProps {
   streamStatus: StreamStatus;
+  rules: TextRule[];
   onConnectStream: (url: string) => Promise<void>;
   onDisconnectStream: () => Promise<void>;
   onSimulate: (payload: {
@@ -25,6 +29,8 @@ interface IngestionPanelProps {
     repeticiones: number;
     intervalo_ms: number;
   }) => Promise<void>;
+  onAddRule: (tipo: "blacklist" | "whitelist", patron: string) => Promise<void>;
+  onDeleteRule: (ruleId: number) => Promise<void>;
 }
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -36,9 +42,12 @@ const PLATFORM_LABELS: Record<string, string> = {
 
 export function IngestionPanel({
   streamStatus,
+  rules,
   onConnectStream,
   onDisconnectStream,
   onSimulate,
+  onAddRule,
+  onDeleteRule,
 }: IngestionPanelProps) {
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
@@ -54,6 +63,11 @@ export function IngestionPanel({
   >("local");
   const [simReps, setSimReps] = useState(3);
   const [simBusy, setSimBusy] = useState(false);
+
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [ruleType, setRuleType] = useState<"blacklist" | "whitelist">("blacklist");
+  const [rulePattern, setRulePattern] = useState("");
+  const [ruleBusy, setRuleBusy] = useState(false);
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,7 +115,7 @@ export function IngestionPanel({
     }
   };
 
-  const triggerPreset = async (preset: "safe" | "bot") => {
+  const triggerPreset = async (preset: "safe" | "bot" | "raid") => {
     setSimBusy(true);
     try {
       if (preset === "safe") {
@@ -112,7 +126,7 @@ export function IngestionPanel({
           repeticiones: 1,
           intervalo_ms: 0,
         });
-      } else {
+      } else if (preset === "bot") {
         await onSimulate({
           username: "bot_flood_99",
           texto: "COMPRA BOTS BARATOS EN https://promo-spam.test",
@@ -120,9 +134,32 @@ export function IngestionPanel({
           repeticiones: 4,
           intervalo_ms: 60,
         });
+      } else {
+        const raidText = "RECLAMA PREMIO GRATIS EN MI PERFIL";
+        for (const account of ["raid_acc_01", "raid_acc_02", "raid_acc_03"]) {
+          await onSimulate({
+            username: account,
+            texto: raidText,
+            plataforma: "local",
+            repeticiones: 1,
+            intervalo_ms: 0,
+          });
+        }
       }
     } finally {
       setSimBusy(false);
+    }
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (rulePattern.trim().length < 2) return;
+    setRuleBusy(true);
+    try {
+      await onAddRule(ruleType, rulePattern.trim());
+      setRulePattern("");
+    } finally {
+      setRuleBusy(false);
     }
   };
 
@@ -133,7 +170,7 @@ export function IngestionPanel({
     : null;
 
   return (
-    <aside className="flex h-full flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+    <aside className="flex h-full flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="border-b border-zinc-200 pb-3 dark:border-zinc-800">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
           Ingestión
@@ -234,7 +271,7 @@ export function IngestionPanel({
       </div>
 
       {/* Acordeón Modo Simulador */}
-      <div className="mt-auto rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+      <div className="rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
         <button
           type="button"
           onClick={() => setSimOpen((v) => !v)}
@@ -253,23 +290,31 @@ export function IngestionPanel({
 
         {simOpen && (
           <div className="space-y-3 border-t border-zinc-200 px-3 py-3 dark:border-zinc-800">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 disabled={simBusy}
                 onClick={() => triggerPreset("safe")}
-                className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+                className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
               >
-                Mensaje Seguro
+                Seguro
               </button>
               <button
                 type="button"
                 disabled={simBusy}
                 onClick={() => triggerPreset("bot")}
-                className="flex items-center justify-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
+                className="flex items-center justify-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
               >
-                <BoltIcon className="h-3.5 w-3.5" />
-                Ráfaga Bot (4x)
+                <BoltIcon className="h-3 w-3" />
+                Bot 4x
+              </button>
+              <button
+                type="button"
+                disabled={simBusy}
+                onClick={() => triggerPreset("raid")}
+                className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-medium text-amber-700 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
+              >
+                Raid 3x
               </button>
             </div>
 
@@ -331,6 +376,97 @@ export function IngestionPanel({
                 </button>
               </div>
             </form>
+          </div>
+        )}
+      </div>
+
+      {/* Acordeón Reglas de Texto (Blacklist / Whitelist) */}
+      <div className="mt-auto rounded-lg border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
+        <button
+          type="button"
+          onClick={() => setRulesOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-3 py-2.5 text-left"
+        >
+          <span className="flex items-center gap-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+            <ShieldExclamationIcon className="h-4 w-4 text-zinc-500 dark:text-zinc-400" />
+            Listas de Reglas ({rules.length})
+          </span>
+          {rulesOpen ? (
+            <ChevronUpIcon className="h-4 w-4 text-zinc-400" />
+          ) : (
+            <ChevronDownIcon className="h-4 w-4 text-zinc-400" />
+          )}
+        </button>
+
+        {rulesOpen && (
+          <div className="space-y-2.5 border-t border-zinc-200 px-3 py-3 dark:border-zinc-800">
+            <form onSubmit={handleCreateRule} className="space-y-2">
+              <div className="flex gap-1.5">
+                <select
+                  value={ruleType}
+                  onChange={(e) =>
+                    setRuleType(e.target.value as "blacklist" | "whitelist")
+                  }
+                  className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="blacklist">Bloquear</option>
+                  <option value="whitelist">Permitir</option>
+                </select>
+                <input
+                  type="text"
+                  value={rulePattern}
+                  onChange={(e) => setRulePattern(e.target.value)}
+                  placeholder="Frase o dominio..."
+                  className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                />
+                <button
+                  type="submit"
+                  disabled={ruleBusy}
+                  aria-label="Agregar regla"
+                  className="rounded-md bg-zinc-900 px-2.5 py-1.5 text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
+                >
+                  <PlusIcon className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </form>
+
+            {rules.length === 0 ? (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Sin reglas configuradas.
+              </p>
+            ) : (
+              <ul className="max-h-32 space-y-1 overflow-y-auto">
+                {rules.map((r) => (
+                  <li
+                    key={r.id}
+                    className="flex items-center justify-between gap-2 rounded border border-zinc-200 bg-white px-2 py-1 text-[11px] dark:border-zinc-800 dark:bg-zinc-900"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          r.tipo === "blacklist"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        }`}
+                      >
+                        {r.tipo === "blacklist" ? "Bloq." : "Perm."}
+                      </span>
+                      <span className="truncate text-zinc-700 dark:text-zinc-300">
+                        {r.patron}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteRule(r.id)}
+                      aria-label="Eliminar regla"
+                      className="text-zinc-400 transition hover:text-rose-500"
+                    >
+                      <TrashIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </div>

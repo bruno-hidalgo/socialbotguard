@@ -9,6 +9,7 @@ import type {
   ChatEvent,
   Metrics,
   StreamStatus,
+  TextRule,
   TimelinePoint,
 } from "@/types/chat";
 
@@ -38,6 +39,7 @@ export default function DashboardPage() {
     useState<StreamStatus>(INITIAL_STATUS);
   const [metrics, setMetrics] = useState<Metrics>(INITIAL_METRICS);
   const [messages, setMessages] = useState<ChatEvent[]>([]);
+  const [rules, setRules] = useState<TextRule[]>([]);
   const [timeline, setTimeline] = useState<TimelinePoint[]>([]);
   const [isDark, setIsDark] = useState(true);
 
@@ -99,6 +101,7 @@ export default function DashboardPage() {
             setStreamStatus(payload.data.stream || INITIAL_STATUS);
             setMetrics(payload.data.metrics || INITIAL_METRICS);
             setMessages(payload.data.recent_messages || []);
+            if (payload.data.rules) setRules(payload.data.rules);
             if ((payload.data.recent_messages || []).length === 0) {
               setTimeline([]);
             }
@@ -109,6 +112,8 @@ export default function DashboardPage() {
             pushTimelinePoint(msg.es_bot);
           } else if (payload.type === "stream_status") {
             setStreamStatus(payload.data);
+          } else if (payload.type === "rules_update") {
+            setRules(payload.data || []);
           } else if (payload.type === "moderation_update") {
             const updatedUser = payload.data;
             if (payload.metrics) setMetrics(payload.metrics);
@@ -219,6 +224,31 @@ export default function DashboardPage() {
     });
   };
 
+  const handleAddRule = async (
+    tipo: "blacklist" | "whitelist",
+    patron: string
+  ) => {
+    const res = await fetch(`${API_BASE}/api/rules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tipo, patron }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setRules(data.rules || []);
+    }
+  };
+
+  const handleDeleteRule = async (ruleId: number) => {
+    const res = await fetch(`${API_BASE}/api/rules/${ruleId}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setRules(data.rules || []);
+    }
+  };
+
   const handleResetMetrics = async () => {
     await fetch(`${API_BASE}/api/metrics/reset`, { method: "POST" });
   };
@@ -261,17 +291,22 @@ export default function DashboardPage() {
         <div className="lg:col-span-3 lg:h-full lg:overflow-y-auto">
           <IngestionPanel
             streamStatus={streamStatus}
+            rules={rules}
             onConnectStream={handleConnectStream}
             onDisconnectStream={handleDisconnectStream}
             onSimulate={handleSimulate}
+            onAddRule={handleAddRule}
+            onDeleteRule={handleDeleteRule}
           />
         </div>
 
         <div className="lg:col-span-6 lg:h-full lg:overflow-hidden">
           <ModerationWall
+            apiBase={API_BASE}
             messages={messages}
             onModerationAction={handleModerationAction}
             onBatchModeration={handleBatchModeration}
+            onAddRule={handleAddRule}
           />
         </div>
 
@@ -281,6 +316,7 @@ export default function DashboardPage() {
             timeline={timeline}
             isDark={isDark}
             onResetMetrics={handleResetMetrics}
+            onModerationAction={handleModerationAction}
           />
         </div>
       </main>

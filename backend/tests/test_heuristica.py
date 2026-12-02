@@ -134,3 +134,53 @@ def test_api_local_sqlite_y_moderacion(tmp_path) -> None:
             snap = ws.receive_json()
             assert snap["type"] == "snapshot"
             assert "metrics" in snap["data"]
+            assert "salud" in snap["data"]["metrics"]
+
+        # Crear regla blacklist y whitelist
+        r_black = client.post("/api/rules", json={"tipo": "blacklist", "patron": "cripto gratis"})
+        assert r_black.status_code == 200
+        black_id = r_black.json()["rule"]["id"]
+
+        sim_rule = client.post(
+            "/api/simulate",
+            json={"username": "user_norm", "texto": "gana cripto gratis hoy", "plataforma": "local"},
+        )
+        assert sim_rule.status_code == 200
+        assert sim_rule.json()["eventos"][0]["es_bot"] is True
+
+        r_white = client.post("/api/rules", json={"tipo": "whitelist", "patron": "!sorteo"})
+        assert r_white.status_code == 200
+        sim_white = client.post(
+            "/api/simulate",
+            json={"username": "viewer_sorteo", "texto": "!SORTEO ACTIVO YA", "plataforma": "local"},
+        )
+        assert sim_white.status_code == 200
+        assert sim_white.json()["eventos"][0]["es_bot"] is False
+
+        assert client.delete(f"/api/rules/{black_id}").status_code == 200
+
+        # Usuarios reincidentes y exportación CSV / JSON
+        users_res = client.get("/api/users?solo_reincidentes=true")
+        assert users_res.status_code == 200
+        assert len(users_res.json()["users"]) >= 1
+
+        csv_res = client.get("/api/export/alerts?format=csv")
+        assert csv_res.status_code == 200
+        assert "texto_evidencia" in csv_res.text
+
+        json_res = client.get("/api/export/alerts?format=json")
+        assert json_res.status_code == 200
+        assert len(json_res.json()["alerts"]) >= 1
+
+
+def test_deteccion_ataque_coordinado_raid() -> None:
+    motor = MotorHeuristico()
+    r1 = motor.evaluar({"username": "cuentabot1", "texto": "reclama premio ya", "timestamp": 100.0, "plataforma": "kick"})
+    r2 = motor.evaluar({"username": "cuentabot2", "texto": "reclama premio ya", "timestamp": 101.0, "plataforma": "kick"})
+    r3 = motor.evaluar({"username": "cuentabot3", "texto": "r3clama pr3mio ya", "timestamp": 102.0, "plataforma": "kick"})
+
+    assert r1["es_bot"] is False
+    assert r2["es_bot"] is False
+    assert r3["es_bot"] is True
+    assert r3["es_raid"] is True
+    assert r3["riesgo"] >= 50
