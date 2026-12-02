@@ -48,7 +48,7 @@ start.bat
 ```
 
 Al iniciar, abre en tu navegador:
-- **Dashboard Frontend:** http://localhost:3000
+- **Dashboard Frontend:** http://localhost:3100
 - **API Backend (Swagger):** http://localhost:8000/docs
 
 ---
@@ -64,7 +64,7 @@ pip install -r requirements.txt
 uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-#### 2. Frontend (puerto `3000`)
+#### 2. Frontend (puerto `3100`)
 ```bash
 cd frontend
 npm install

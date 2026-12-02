@@ -28,13 +28,13 @@ echo "==> Iniciando Backend en http://localhost:8000 ..."
 (cd "$BACKEND_DIR" && "$BACKEND_DIR/.venv/bin/uvicorn" main:app --reload --host 0.0.0.0 --port 8000) &
 BACKEND_PID=$!
 
-echo "==> Iniciando Frontend en http://localhost:3000 ..."
+echo "==> Iniciando Frontend en http://localhost:3100 ..."
 (cd "$FRONTEND_DIR" && npm run dev) &
 FRONTEND_PID=$!
 
 echo ""
 echo "SocialBotGuard corriendo:"
-echo "  Frontend: http://localhost:3000"
+echo "  Frontend: http://localhost:3100"
 echo "  Backend:  http://localhost:8000/docs"
 echo "Presiona Ctrl+C para detener ambos."
 echo ""

@@ -21,6 +21,6 @@ start "SocialBotGuard Frontend" cmd /k "cd /d %ROOT_DIR%frontend && npm run dev"
 
 echo.
 echo SocialBotGuard iniciado:
-echo   Frontend: http://localhost:3000
+echo   Frontend: http://localhost:3100
 echo   Backend:  http://localhost:8000/docs
 pause

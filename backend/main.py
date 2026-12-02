@@ -163,11 +163,12 @@ def create_app(database_url: str | None = None) -> FastAPI:
     )
     app.state.core = state
 
-    cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+    cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:3100,http://127.0.0.1:3100")
     origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=origins or ["*"],
+        allow_origins=origins,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
