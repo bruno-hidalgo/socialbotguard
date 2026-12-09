@@ -107,7 +107,23 @@ export default function DashboardPage() {
             }
           } else if (payload.type === "chat_message") {
             const msg: ChatEvent = payload.data;
-            setMessages((prev) => [msg, ...prev].slice(0, 500));
+            const reclassifiedList: ChatEvent[] = Array.isArray(
+              payload.reclassified
+            )
+              ? payload.reclassified
+              : [];
+            setMessages((prev) => {
+              const updatedPrev =
+                reclassifiedList.length > 0
+                  ? prev.map((item) => {
+                      const updated = reclassifiedList.find(
+                        (r) => r.id === item.id
+                      );
+                      return updated ? updated : item;
+                    })
+                  : prev;
+              return [msg, ...updatedPrev].slice(0, 500);
+            });
             if (payload.metrics) setMetrics(payload.metrics);
             pushTimelinePoint(msg.es_bot);
           } else if (payload.type === "stream_status") {

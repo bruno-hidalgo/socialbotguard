@@ -172,6 +172,7 @@ export function ModerationWall({
     }
 
     return Array.from(groups.entries())
+      .filter(([, g]) => g.count >= 2)
       .map(([key, g]) => ({
         key,
         sampleText: g.sampleText,

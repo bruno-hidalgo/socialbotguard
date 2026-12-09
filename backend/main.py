@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import difflib
 import io
 import os
 import time
@@ -175,6 +176,73 @@ class AppState:
         self.refresh_top_users()
         return self.get_metrics()
 
+    def _reclasificar_previos(self, evento: dict[str, Any]) -> list[dict[str, Any]]:
+        """Reclasifica retroactivamente mensajes recientes que entraron como seguros antes de confirmarse el spam/raid."""
+        if not evento["es_bot"] or evento.get("estado_usuario") == "falso_positivo":
+            return []
+
+        now_ts = float(evento["timestamp"])
+        user_low = evento["username"].lower()
+        plat_low = evento["plataforma"].lower()
+        norm = str(evento.get("texto_normalizado") or "")
+        es_raid = bool(evento.get("es_raid", False))
+        es_frecuencia = any("Frecuencia alta" in m for m in evento.get("motivos", []))
+
+        reclassified: list[dict[str, Any]] = []
+        motivo_retro = "Reclasificado (patrón confirmado)"
+
+        for item in self.recent_messages:
+            age = now_ts - float(item["timestamp"])
+            if age > 30.0:
+                break
+            if item["es_bot"] or item.get("estado_usuario") == "falso_positivo":
+                continue
+
+            item_norm = str(item.get("texto_normalizado") or "")
+            mismo_usuario = (
+                item["username"].lower() == user_low
+                and item["plataforma"].lower() == plat_low
+            )
+
+            coincide = False
+            if mismo_usuario:
+                if es_frecuencia and age <= (self.motor.ventana_segundos + 1.0):
+                    coincide = True
+                elif norm and item_norm:
+                    if difflib.SequenceMatcher(None, norm, item_norm).ratio() > self.motor.umbral_similitud:
+                        coincide = True
+            elif es_raid and age <= (self.motor.ventana_raid_segundos + 1.0):
+                if norm and item_norm == norm:
+                    coincide = True
+
+            if not coincide:
+                continue
+
+            item["es_bot"] = True
+            item["es_raid"] = bool(item.get("es_raid", False)) or es_raid
+            item["riesgo"] = max(int(item["riesgo"]), int(evento["riesgo"]))
+            if motivo_retro not in item["motivos"]:
+                item["motivos"] = [*item["motivos"], motivo_retro]
+
+            self.trafico_seguro = max(0, self.trafico_seguro - 1)
+            self.spam_bloqueado += 1
+
+            db_retro = self.db.registrar_mensaje_evaluado(
+                username=item["username"],
+                plataforma=item["plataforma"],
+                riesgo=item["riesgo"],
+                es_bot=True,
+                motivos=item["motivos"],
+                texto=item["texto"],
+            )
+            item["alerta_id"] = db_retro["alerta_id"]
+            reclassified.append(dict(item))
+
+        if reclassified:
+            self.refresh_top_users()
+
+        return reclassified
+
     async def procesar_mensaje(self, mensaje: dict[str, Any]) -> dict[str, Any]:
         evaluado = self.motor.evaluar(mensaje)
         db_info = self.db.registrar_mensaje_evaluado(
@@ -209,12 +277,14 @@ class AppState:
             "alerta_id": db_info["alerta_id"],
             **evaluado,
         }
+        reclassified = self._reclasificar_previos(evento)
         self.recent_messages.appendleft(evento)
 
         await self.ws_manager.broadcast(
             {
                 "type": "chat_message",
                 "data": evento,
+                "reclassified": reclassified,
                 "metrics": self.get_metrics(),
             }
         )

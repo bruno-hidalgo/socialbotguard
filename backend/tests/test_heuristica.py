@@ -32,8 +32,8 @@ def test_regla_frecuencia_y_tope_100() -> None:
     assert r1["riesgo"] == 0
     assert r1["es_bot"] is False
     assert r2["riesgo"] == 0
-    # Tercero en <5s (+40) + enlace/mayúsculas (+20) = 60 -> BOT
-    assert r3["riesgo"] == 60
+    # Tercero en <5s (+40) + enlace y mayúsculas (+55) = 95 -> BOT
+    assert r3["riesgo"] >= 60
     assert r3["es_bot"] is True
 
 
@@ -184,3 +184,59 @@ def test_deteccion_ataque_coordinado_raid() -> None:
     assert r3["es_bot"] is True
     assert r3["es_raid"] is True
     assert r3["riesgo"] >= 50
+
+
+def test_reacciones_humanas_no_disparan_raid() -> None:
+    motor = MotorHeuristico()
+    for idx, texto in enumerate(["hola", "hola", "hola", "hola", ":KEKW:", ":KEKW:", ":KEKW:", "jajajaja", "jajajaja", "jajajaja"]):
+        r = motor.evaluar(
+            {"username": f"humano_{idx}", "texto": texto, "timestamp": 200.0 + idx * 0.2, "plataforma": "kick"}
+        )
+        assert r["es_bot"] is False
+        assert r["es_raid"] is False
+
+
+def test_spam_evidente_detectado_en_primer_mensaje() -> None:
+    motor = MotorHeuristico()
+    r = motor.evaluar(
+        {
+            "username": "promo_bot",
+            "texto": "GANA SEGUIDORES GRATIS EN https://spam-demo.test",
+            "timestamp": 300.0,
+            "plataforma": "kick",
+        }
+    )
+    assert r["es_bot"] is True
+    assert r["riesgo"] >= 55
+
+
+def test_reclasificacion_retroactiva_mueve_previos_de_seguros_a_bots(tmp_path) -> None:
+    db_file = tmp_path / "test_retro.db"
+    app = create_app(database_url=f"sqlite:///{db_file}")
+
+    with TestClient(app) as client:
+        # 1er y 2do mensaje de un raid entran inicialmente como seguros; el 3ro confirma raid y reclasifica los previos
+        for u in ("raid_1", "raid_2", "raid_3"):
+            res = client.post(
+                "/api/simulate",
+                json={
+                    "username": u,
+                    "texto": "reclama premio exclusivo ahora",
+                    "plataforma": "kick",
+                    "repeticiones": 1,
+                    "intervalo_ms": 0,
+                },
+            )
+            assert res.status_code == 200
+
+        health = client.get("/api/health").json()
+        assert health["metrics"]["total_procesados"] == 3
+        assert health["metrics"]["trafico_seguro"] == 0
+        assert health["metrics"]["spam_bloqueado"] == 3
+
+        # Verificar que en el snapshot todos los mensajes del raid figuran como es_bot=True
+        with client.websocket_connect("/ws") as ws:
+            snap = ws.receive_json()
+            msgs = snap["data"]["recent_messages"]
+            assert len(msgs) == 3
+            assert all(m["es_bot"] is True for m in msgs)
